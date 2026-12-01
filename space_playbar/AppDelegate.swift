@@ -53,7 +53,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if updater.automaticallyChecksForUpdates && updater.canCheckForUpdates {
             updater.checkForUpdatesInBackground()
         }
-        notchPanelController = NotchPanelController(playback: playback, subtitles: subtitles, appleLyrics: appleLyrics) { [weak self] in
+        notchPanelController = NotchPanelController(
+            playback: playback, subtitles: subtitles, appleLyrics: appleLyrics,
+            onPresentationChanged: { [weak self] isPresented in
+                self?.statusControlView?.isNotchPanelPresented = isPresented
+            }
+        ) { [weak self] in
             self?.openCueto()
         }
 

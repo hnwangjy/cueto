@@ -48,14 +48,39 @@ struct NowPlayingPopover: View {
     @ObservedObject var playback: PlaybackController
     @ObservedObject var subtitles: CosmosSubtitleMonitor
     @ObservedObject var appleLyrics: AppleMusicLyricsMonitor
+    var animatesTrackChanges = false
     let onOpenCueto: () -> Void
     let onQuit: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var showsAppleLyrics: Bool {
+        appleLyrics.isEnabled && (appleLyrics.isPlaying || playback.bundleIdentifier == "com.apple.Music")
+    }
+
+    private var appleLyricsContent: AppleMusicLyricsPanel.Content {
+        guard let key = appleLyrics.currentTrackKey else { return .loading }
+        if playback.bundleIdentifier == "com.apple.Music" {
+            if let title = playback.title, let lyricTitle = appleLyrics.currentTrackTitle,
+               LyricMatching.normalized(title) != LyricMatching.normalized(lyricTitle) {
+                return .loading
+            }
+            if let artist = playback.artist, let lyricArtist = appleLyrics.currentTrackArtist,
+               LyricMatching.artist(artist) != LyricMatching.artist(lyricArtist) {
+                return .loading
+            }
+        }
+        if appleLyrics.hasTimedLyrics { return .timed(track: key) }
+        return appleLyrics.showsMissingLyrics ? .missing : .loading
+    }
 
     var body: some View {
+        let lyricsContent = showsAppleLyrics ? appleLyricsContent : nil
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
-                if let artwork = playback.artwork {
+                if animatesTrackChanges {
+                    NotchTrackArtwork(artwork: playback.artwork)
+                } else if let artwork = playback.artwork {
                     Image(nsImage: artwork)
                         .resizable().scaledToFill()
                         .frame(width: 80, height: 80)
@@ -79,7 +104,7 @@ struct NowPlayingPopover: View {
                         Text("·")
                         Text(playback.isPlaying ? String(localized: "正在播放") : String(localized: "已暂停"))
                         Spacer(minLength: 8)
-                        if playback.artwork != nil, let icon = playback.applicationIcon {
+                        if (animatesTrackChanges || playback.artwork != nil), let icon = playback.applicationIcon {
                             Image(nsImage: icon)
                                 .resizable()
                                 .scaledToFit()
@@ -91,19 +116,12 @@ struct NowPlayingPopover: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    Text(playback.title ?? playback.applicationName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let artist = playback.artist {
-                        Text(artist)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                    TrackText(title: playback.title ?? playback.applicationName, artist: playback.artist,
+                              animated: animatesTrackChanges)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(minHeight: animatesTrackChanges ? 80 : nil)
 
             if let elapsedTime = playback.elapsedTime,
                let duration = playback.duration,
@@ -113,12 +131,10 @@ struct NowPlayingPopover: View {
                     .id(playback.progressIdentity)
             }
 
-            let showsAppleLyrics = appleLyrics.isEnabled &&
-                (appleLyrics.isPlaying || playback.bundleIdentifier == "com.apple.Music")
-            let text = showsAppleLyrics ? appleLyrics.currentText : subtitles.currentText
-            if showsAppleLyrics {
-                AppleMusicLyricsPanel(lyrics: appleLyrics)
-            } else if let text {
+            if let lyricsContent {
+                AppleMusicLyricsPanel(lyrics: appleLyrics, content: lyricsContent,
+                                      isInNotch: animatesTrackChanges)
+            } else if let text = subtitles.currentText {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(String(localized: "小宇宙字幕"), systemImage: "captions.bubble")
                         .font(.caption).foregroundStyle(.secondary)
@@ -154,8 +170,99 @@ struct NowPlayingPopover: View {
         }
         .padding(16)
         .frame(width: 350)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.28),
+                   value: lyricsContent?.height(reservesLoadingHeight: animatesTrackChanges))
     }
 
+}
+
+private struct TrackText: View {
+    let title: String
+    let artist: String?
+    let animated: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            trackLabel(title) {
+                Text(title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            trackLabel(artist) {
+                if let artist {
+                    Text(artist)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func trackLabel(_ identity: String?, @ViewBuilder label: () -> some View) -> some View {
+        if animated {
+            let enter = (reduceMotion ? AnyTransition.opacity : .offset(y: 5).combined(with: .opacity))
+                .animation(.easeOut(duration: 0.17).delay(0.10))
+            let exit = (reduceMotion ? AnyTransition.opacity : .offset(y: -4).combined(with: .opacity))
+                .animation(.easeIn(duration: 0.10))
+            ZStack(alignment: .leading) {
+                label()
+                    .id(identity)
+                    .transition(.asymmetric(insertion: enter, removal: exit))
+            }
+            .clipped()
+            .animation(.smooth(duration: 0.27), value: identity)
+        } else {
+            label()
+        }
+    }
+}
+
+private struct NotchTrackArtwork: View {
+    let artwork: NSImage?
+    @State private var displayedArtwork: NSImage?
+
+    init(artwork: NSImage?) {
+        self.artwork = artwork
+        _displayedArtwork = State(initialValue: artwork)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        ZStack {
+            if let displayedArtwork {
+                Image(nsImage: displayedArtwork)
+                    .resizable().scaledToFill()
+                    .frame(width: 80, height: 80)
+                    .id(ObjectIdentifier(displayedArtwork))
+                    .transition(.opacity)
+                    .accessibilityLabel(String(localized: "当前播放封面"))
+            } else {
+                Image(systemName: "music.note")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: 80, height: 80)
+        .background(.primary.opacity(0.06), in: shape)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+        .task(id: artwork.map(ObjectIdentifier.init)) {
+            guard artwork !== displayedArtwork else { return }
+            if artwork == nil {
+                try? await Task.sleep(for: .milliseconds(220))
+                guard !Task.isCancelled else { return }
+            }
+            withAnimation(.easeInOut(duration: 0.22)) {
+                displayedArtwork = artwork
+            }
+        }
+    }
 }
 
 private struct PlaybackProgressView: View {
@@ -307,12 +414,85 @@ private struct ProgressPill: Shape {
 }
 
 struct AppleMusicLyricsPanel: View {
+    enum Content {
+        case loading
+        case missing
+        case timed(track: String)
+
+        func height(reservesLoadingHeight: Bool) -> CGFloat {
+            switch self {
+            case .timed: 124
+            case .loading where reservesLoadingHeight: 124
+            case .missing, .loading: 40
+            }
+        }
+    }
+
     @ObservedObject var lyrics: AppleMusicLyricsMonitor
+    let content: Content
+    let isInNotch: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var missingTransition: AnyTransition {
+        guard !reduceMotion else { return .identity }
+        return .asymmetric(
+            insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.10)),
+            removal: .opacity.animation(.easeOut(duration: 0.10))
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(String(localized: "Apple Music 歌词"), systemImage: "captions.bubble")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ZStack(alignment: .topLeading) {
+                switch content {
+                case .timed(let track):
+                    AppleMusicLyricRows(lyrics: lyrics, animatesEntrance: isInNotch)
+                        .id(track)
+                        .transition(.identity)
+                case .missing:
+                    Text(String(localized: "未读取到歌词"))
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .frame(height: 40, alignment: .leading)
+                        .transition(missingTransition)
+                case .loading:
+                    Color.clear
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: content.height(reservesLoadingHeight: isInNotch), alignment: .top)
+            .clipped()
+
+            if case .timed = content, let error = lyrics.seekError {
+                Text(error).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct AppleMusicLyricRows: View {
+    @ObservedObject var lyrics: AppleMusicLyricsMonitor
+    let animatesEntrance: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var rows: [AnimatedLyricRow] = []
     @State private var displayedContext = LyricContext()
     @State private var transitionToken = UUID()
+    @State private var hasPresentedLyrics = false
+
+    private var visibleContext: LyricContext {
+        let context = lyrics.lyricContext
+        if context.previous == nil, context.current == nil, !lyrics.isInterlude {
+            return LyricContext()
+        }
+        return context
+    }
 
     private struct AnimatedLyricRow: Identifiable {
         enum ID: Hashable {
@@ -335,42 +515,28 @@ struct AppleMusicLyricsPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(String(localized: "Apple Music 歌词"), systemImage: "captions.bubble")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if lyrics.hasTimedLyrics {
-                ZStack(alignment: .top) {
-                    ForEach(rows) { row in
-                        lyricRow(row.cue, current: row.current)
-                            .mask {
-                                Rectangle()
-                                    .offset(y: ((row.clipPosition ?? row.position) - row.position) * 42)
-                            }
-                            .offset(y: row.position * 42)
+        ZStack(alignment: .top) {
+            ForEach(rows) { row in
+                lyricRow(row.cue, current: row.current)
+                    .mask {
+                        Rectangle()
+                            .offset(y: ((row.clipPosition ?? row.position) - row.position) * 42)
                     }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .frame(height: 124)
-                .clipped()
-                .onAppear { updateRows(lyrics.lyricContext, animated: false) }
-                .onChange(of: lyrics.lyricContext) { _, context in updateRows(context, animated: true) }
-                .onDisappear { transitionToken = UUID() }
-
-                if let error = lyrics.seekError {
-                    Text(error).font(.caption).foregroundStyle(.secondary)
-                }
-            } else {
-                Text(lyrics.showsMissingLyrics ? String(localized: "未读取到歌词") : "")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .offset(y: row.position * 42)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .keyframeAnimator(initialValue: 1.0, trigger: hasPresentedLyrics) { [reduceMotion] content, progress in
+            content
+                .offset(y: reduceMotion ? 0 : 7 * (1 - progress))
+                .opacity(reduceMotion ? 1 : 0.2 + 0.8 * progress)
+        } keyframes: { _ in
+            MoveKeyframe(0)
+            CubicKeyframe(1, duration: 0.22)
+        }
+        .onAppear { updateRows(visibleContext, animated: false) }
+        .onChange(of: visibleContext) { _, context in updateRows(context, animated: true) }
+        .onDisappear { transitionToken = UUID() }
     }
 
     private func updateRows(_ context: LyricContext, animated: Bool) {
@@ -381,30 +547,26 @@ struct AppleMusicLyricsPanel: View {
         ]
         let token = UUID()
         transitionToken = token
-        guard animated, !reduceMotion, !rows.isEmpty else {
+        if animatesEntrance, !reduceMotion, !hasPresentedLyrics, context.current != nil {
+            hasPresentedLyrics = true
+        }
+        // Only adjacent sung lines share a row that can slide into place.
+        guard animated, !reduceMotion, let previousLine = displayedContext.current,
+              let nextLine = context.current, previousLine != nextLine,
+              previousLine == context.previous || previousLine == context.next else {
             rows = incoming
             displayedContext = context
             return
         }
-        let oldTime = displayedContext.current?.time ?? displayedContext.previous?.time ?? 0
-        let newTime = context.current?.time ?? context.previous?.time ?? 0
-        let direction: CGFloat = newTime < oldTime ? -1 : 1
-        let sharesCue = incoming.contains { candidate in
-            candidate.cue != nil && rows.contains { $0.id == candidate.id }
-        }
-        let distance: CGFloat = sharesCue ? 1 : 3
+        let direction: CGFloat = previousLine == context.previous ? 1 : -1
         var prepared = rows
         for row in incoming where !prepared.contains(where: { $0.id == row.id }) {
             var entering = row
-            if sharesCue {
-                entering.clipPosition = row.position
-                switch row.position {
-                case 0: entering.position = -1
-                case 2: entering.position = 3
-                default: entering.position = 1 + direction
-                }
-            } else {
-                entering.position += direction * distance
+            entering.clipPosition = row.position
+            switch row.position {
+            case 0: entering.position = -1
+            case 2: entering.position = 3
+            default: entering.position = 1 + direction
             }
             prepared.append(entering)
         }
@@ -421,14 +583,10 @@ struct AppleMusicLyricsPanel: View {
                         return target
                     }
                     var exiting = row
-                    if sharesCue {
-                        exiting.clipPosition = row.position
-                        if row.position < 1 { exiting.position = -1 }
-                        else if row.position > 1 { exiting.position = 3 }
-                        else { exiting.position = 1 - direction }
-                    } else {
-                        exiting.position -= direction * distance
-                    }
+                    exiting.clipPosition = row.position
+                    if row.position < 1 { exiting.position = -1 }
+                    else if row.position > 1 { exiting.position = 3 }
+                    else { exiting.position = 1 - direction }
                     return exiting
                 }
             } completion: {

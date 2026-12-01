@@ -97,27 +97,11 @@ final class MenuBarVolumeController {
             }
         }
         guard event.type == .scrollWheel,
-              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
-              let output = SystemOutputVolume.current() else { return false }
+              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return false }
         guard event.momentumPhase.isEmpty else { return true }
-        // Volume follows physical input direction, independent of Natural Scrolling.
-        let verticalDelta = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
-        let delta: Float
-        if event.hasPreciseScrollingDeltas {
-            delta = Float(verticalDelta) * 0.003
-        } else {
-            delta = verticalDelta > 0 ? 0.04 : -0.04
-        }
-        let next = min(max(output.value + delta, 0), 1)
-        if next != output.value, !output.set(next) { return false }
+        guard let volume = SystemOutputVolume.adjust(with: event) else { return false }
         reveal?.cancel()
         reveal = nil
-        let volume = SystemOutputVolume.current()?.value ?? next
-        if event.hasPreciseScrollingDeltas, volume != output.value,
-           Int(volume * 20) != Int(output.value * 20) || volume == 0,
-           UserDefaults.standard.object(forKey: Self.hapticsPreferenceKey) as? Bool ?? true {
-            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-        }
         show(volume)
         return true
     }
@@ -251,7 +235,7 @@ private struct VolumeIndicator: View {
     }
 }
 
-private struct SystemOutputVolume {
+struct SystemOutputVolume {
     let device: AudioDeviceID
     let address: AudioObjectPropertyAddress
     let value: Float32
@@ -278,6 +262,25 @@ private struct SystemOutputVolume {
             }
         }
         return nil
+    }
+
+    static func adjust(with event: NSEvent) -> Float32? {
+        guard let output = current() else { return nil }
+        // Volume follows physical input direction, independent of Natural Scrolling.
+        let verticalDelta = event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY : event.scrollingDeltaY
+        let delta: Float32 = event.hasPreciseScrollingDeltas
+            ? Float32(verticalDelta) * 0.003
+            : (verticalDelta > 0 ? 0.04 : -0.04)
+        let next = min(max(output.value + delta, 0), 1)
+        guard next != output.value else { return output.value }
+        guard output.set(next) else { return nil }
+        let volume = current()?.value ?? next
+        if event.hasPreciseScrollingDeltas, volume != output.value,
+           Int(volume * 20) != Int(output.value * 20) || volume == 0,
+           UserDefaults.standard.object(forKey: MenuBarVolumeController.hapticsPreferenceKey) as? Bool ?? true {
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        }
+        return volume
     }
 
     func set(_ volume: Float32) -> Bool {

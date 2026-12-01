@@ -88,12 +88,14 @@ final class AppleMusicLyricsMonitor: ObservableObject {
     @Published private(set) var lyricContext = LyricContext()
     @Published private(set) var isInterlude = false
     private var interludeState = LyricInterludeState()
+    private var playbackClock = LyricPlaybackClock()
     @Published private(set) var timingOffset: TimeInterval = 0
     @Published private(set) var isSeeking = false
     @Published private(set) var seekError: String?
     private var timingOffsets = UserDefaults.standard.dictionary(forKey: "appleMusicLyricTimingOffsets") as? [String: Double] ?? [:]
 
     var hasTimedLyrics: Bool { !cues.isEmpty && snapshot != nil }
+    var currentTrackKey: String? { snapshot?.key }
     var currentTrackTitle: String? { snapshot?.title }
     var currentTrackArtist: String? { snapshot?.artist }
     var currentLyricRemainingTime: TimeInterval? {
@@ -113,6 +115,7 @@ final class AppleMusicLyricsMonitor: ObservableObject {
         let key = offsetKey(for: snapshot)
         timingOffsets[key] = timingOffset == 0 ? nil : timingOffset
         UserDefaults.standard.set(timingOffsets, forKey: "appleMusicLyricTimingOffsets")
+        playbackClock = LyricPlaybackClock()
         updateLine()
     }
 
@@ -151,6 +154,7 @@ final class AppleMusicLyricsMonitor: ObservableObject {
                 self.isSeeking = false
                 guard self.generation == token, self.snapshot?.key == song.key else { return }
                 if succeeded, let state, state.key == song.key {
+                    self.playbackClock = LyricPlaybackClock()
                     self.snapshot = state
                     self.isPlaying = state.playing
                     self.updateLine()
@@ -175,6 +179,7 @@ final class AppleMusicLyricsMonitor: ObservableObject {
     private var snapshot: MusicSnapshot? {
         didSet {
             guard oldValue?.key != snapshot?.key else { return }
+            playbackClock = LyricPlaybackClock()
             timingOffset = snapshot.map { song in
                 let saved = timingOffsets[offsetKey(for: song)] ?? 0
                 return saved.isFinite ? min(10, max(-10, saved)) : 0
@@ -330,7 +335,8 @@ final class AppleMusicLyricsMonitor: ObservableObject {
         // Do not keep advancing indefinitely if Music stops answering.
         let position = snapshot.position + (snapshot.playing ? min(max(elapsed, 0), 1.2) : 0)
         // Lead the visual transition slightly while playback is advancing.
-        let displayPosition = min(position + (snapshot.playing ? 0.30 : 0) + timingOffset, snapshot.duration)
+        let projectedPosition = min(position + (snapshot.playing ? 0.30 : 0) + timingOffset, snapshot.duration)
+        let displayPosition = playbackClock.stabilize(projectedPosition, playing: snapshot.playing)
         // Keep the last line across brief vocal pauses. Only longer gaps
         // should become an interlude in both the panel and the menu bar.
         let context = LRCLyrics.context(at: displayPosition, in: cues, bridgingGapsUpTo: LyricInterludeState.minimumDuration)
@@ -488,6 +494,7 @@ import Combine
 @MainActor
 final class AppleMusicLyricsMonitor: ObservableObject {
     var hasTimedLyrics: Bool { false }
+    var currentTrackKey: String? { nil }
     var isInterlude: Bool { false }
     var currentTrackTitle: String? { nil }
     var currentTrackArtist: String? { nil }

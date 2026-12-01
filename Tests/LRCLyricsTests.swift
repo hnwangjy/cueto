@@ -3,6 +3,15 @@ import Foundation
 @main
 struct LRCLyricsTests {
     static func main() {
+        var clock = LyricPlaybackClock()
+        let opening = [LyricCue(time: 0.5, text: "First")]
+        assert(LRCLyrics.context(at: clock.stabilize(0.6, playing: true), in: opening).current == opening[0])
+        assert(LRCLyrics.context(at: clock.stabilize(0.3, playing: true), in: opening).current == opening[0])
+        assert(clock.stabilize(2, playing: true) == 2)
+        assert(clock.stabilize(0, playing: true) == 0)
+        assert(clock.stabilize(0.6, playing: true) == 0.6)
+        assert(clock.stabilize(0.3, playing: false) == 0.3)
+
         let cues = LRCLyrics.parse("""
         [ar:Example]
         [offset:250]

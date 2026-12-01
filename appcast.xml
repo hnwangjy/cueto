@@ -3,6 +3,27 @@
     <channel>
         <title>Cueto</title>
         <item>
+            <title>1.5.0</title>
+            <pubDate>Tue, 01 Dec 2026 23:14:28 +0800</pubDate>
+            <link>https://github.com/hnwangjy/cueto</link>
+            <sparkle:version>28</sparkle:version>
+            <sparkle:shortVersionString>1.5.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.7</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[# Cueto 1.5.0
+
+- 在灵动岛内即可拖动滑块或滚动调节系统输出音量。滑块在悬停时轻柔显现。
+- 指针触发灵动岛时，触控板提供先轻后重的两次触觉反馈。
+- 灵动岛从刘海下方展开，移开指针后更快收起。收起途中移回指针可继续展开。
+- 切歌时封面和曲目信息平滑过渡，歌词与当前曲目同步显示。无歌词时，歌词区域平滑收起。
+
+- Drag the slider or scroll in the Dynamic Island to adjust system output volume. The slider thumb fades in on hover.
+- Opening the Dynamic Island with the pointer gives two trackpad taps, a light tap followed by a stronger one.
+- The Dynamic Island expands from below the notch and retracts sooner when the pointer leaves. Move the pointer back during retraction to reopen it.
+- Artwork and song details transition smoothly between tracks. Lyrics follow the current song, and the lyrics area retracts smoothly when lyrics are unavailable.
+]]></description>
+            <enclosure url="https://github.com/hnwangjy/cueto/releases/download/v1.5.0/Cueto-1.5.0.dmg" type="application/octet-stream" sparkle:edSignature="RvGGgnHIKda5kvL/npM9sVz6o6nOeJmcLejjRH3Uue3dTEU2iqOE4ebebb25F3V186lmYksb1a+K1dwLM3lBCg==" length="5274802"/>
+        </item>
+        <item>
             <title>1.4.1</title>
             <pubDate>Wed, 25 Nov 2026 13:05:07 +0800</pubDate>
             <link>https://github.com/hnwangjy/cueto</link>

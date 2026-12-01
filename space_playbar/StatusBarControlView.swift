@@ -15,7 +15,10 @@ final class StatusBarControlView: NSView, NSPopoverDelegate {
     private let onQuit: () -> Void
     private var observations = Set<AnyCancellable>()
     private var popover: NSPopover? {
-        didSet { volumeController?.isSuspended = popover != nil }
+        didSet { refreshVolumeSuspension() }
+    }
+    var isNotchPanelPresented = false {
+        didSet { refreshVolumeSuspension() }
     }
     private var volumeController: MenuBarVolumeController?
     private let separator = NSBox()
@@ -123,9 +126,13 @@ final class StatusBarControlView: NSView, NSPopoverDelegate {
         volumeController = nil
         if window != nil, routesThroughStatusButton {
             volumeController = MenuBarVolumeController(anchor: self)
-            volumeController?.isSuspended = popover != nil
+            refreshVolumeSuspension()
         }
         refreshAppearance()
+    }
+
+    private func refreshVolumeSuspension() {
+        volumeController?.isSuspended = popover != nil || isNotchPanelPresented
     }
 
     override func viewDidChangeEffectiveAppearance() {

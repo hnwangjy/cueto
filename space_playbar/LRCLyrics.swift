@@ -11,6 +11,19 @@ nonisolated struct LyricContext: Equatable, Sendable {
     var next: LyricCue?
 }
 
+nonisolated struct LyricPlaybackClock {
+    private var lastPosition: TimeInterval?
+
+    mutating func stabilize(_ position: TimeInterval, playing: Bool) -> TimeInterval {
+        // A fresh sample can trail the position projected between 0.6 s polls.
+        if playing, let lastPosition, position < lastPosition, lastPosition - position < 0.8 {
+            return lastPosition
+        }
+        lastPosition = position
+        return position
+    }
+}
+
 /// Show an interlude only when there is enough remaining time to read it.
 nonisolated struct LyricInterludeState {
     static let minimumDuration: TimeInterval = 2
