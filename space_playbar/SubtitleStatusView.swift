@@ -54,7 +54,7 @@ final class SubtitleStatusView: NSButton {
         let offset = preservesPosition ? readingOffset : 0
         content = next
         if !preservesPosition { contentReceivedAt = CACurrentMediaTime() }
-        toolTip = next.text
+        toolTip = next.text.isEmpty ? nil : next.text
         setAccessibilityValue(next.text)
         render(transition: !preservesPosition, offset: offset)
     }
@@ -89,6 +89,16 @@ final class SubtitleStatusView: NSButton {
         CATransaction.setDisableActions(true)
         scrollTimer?.invalidate()
         scrollTimer = nil
+        scrollPlan = nil
+        scrollBeganAt = nil
+        frozenReadingOffset = 0
+        textContainer?.removeFromSuperlayer()
+        textContainer = nil
+        primaryText = nil
+        guard !content.text.isEmpty else {
+            CATransaction.commit()
+            return
+        }
         let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let container = CALayer()
         container.frame = bounds.insetBy(dx: Self.horizontalInset, dy: 0)
@@ -97,10 +107,8 @@ final class SubtitleStatusView: NSButton {
         let width = Self.textWidth(for: content.text)
         let overflow = width > viewport
         let scrolls = overflow && !reduced && !content.isMetadata
-        scrollPlan = nil
-        scrollBeganAt = nil
-        frozenReadingOffset = 0
         let text = CATextLayer()
+        text.isWrapped = false
         text.contentsScale = window?.backingScaleFactor ?? 2
         text.string = NSAttributedString(string: content.text, attributes: [
             .font: Self.textFont, .foregroundColor: NSColor.white
@@ -135,7 +143,6 @@ final class SubtitleStatusView: NSButton {
 
         // Replace the old text immediately, then fade in the new one. Keeping
         // two differently sized lines on screen creates overlap and false motion.
-        textContainer?.removeFromSuperlayer()
         layer.addSublayer(container)
         textContainer = container
         primaryText = text

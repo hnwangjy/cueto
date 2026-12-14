@@ -17,10 +17,13 @@ nonisolated struct MenuBarSubtitleContent: Equatable {
 
     static func make(lyric: String?, title: String?, artist: String?, sourceIdentifier: String, sourceName: String,
                      scrollTimeBudget: TimeInterval? = nil, scrollStyle: SubtitleScrollStyle = .music,
-                     scrollSpeed: SubtitleScrollSpeed = .normal, isInterlude: Bool = false) -> Self {
+                     scrollSpeed: SubtitleScrollSpeed = .normal, isInterlude: Bool = false,
+                     showsMetadataFallback: Bool = true) -> Self {
         func clean(_ value: String?) -> String? {
-            guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-            return text
+            let lines = value?.split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty } ?? []
+            return lines.isEmpty ? nil : lines.joined(separator: " ")
         }
         if let lyric = clean(lyric) {
             return Self(text: lyric, sourceIdentifier: sourceIdentifier, isMetadata: false,
@@ -28,6 +31,10 @@ nonisolated struct MenuBarSubtitleContent: Equatable {
         }
         if isInterlude {
             return Self(text: String(localized: "间奏"), sourceIdentifier: sourceIdentifier, isMetadata: false,
+                        scrollStyle: scrollStyle, scrollSpeed: scrollSpeed)
+        }
+        if !showsMetadataFallback {
+            return Self(text: "", sourceIdentifier: sourceIdentifier, isMetadata: false,
                         scrollStyle: scrollStyle, scrollSpeed: scrollSpeed)
         }
         var metadata: [String] = []

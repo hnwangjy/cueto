@@ -294,8 +294,7 @@ final class StatusBarControlView: NSView, NSPopoverDelegate {
     }
 
     private func refreshPlaybackState() {
-        let isPlaying = (playback.bundleIdentifier == "app.podcast.cosmos" ? playback.cosmosPendingPlayback : nil)
-            ?? playback.isPlaying
+        let isPlaying = playback.transportIsPlaying
         let label = isPlaying ? String(localized: "暂停") : String(localized: "播放")
         playPauseButton.kind = .symbol(isPlaying ? "pause.fill" : "play.fill")
         playPauseButton.setAccessibilityLabel(label)

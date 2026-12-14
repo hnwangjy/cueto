@@ -31,6 +31,14 @@ struct SubtitleInitialFrameTests {
         let beforeResize = textLayer().transform.m41
         view.setFrameSize(NSSize(width: 100, height: 24))
         assert(textLayer().transform.m41 <= beforeResize)
+        view.show(.make(lyric: nil, title: "Episode", artist: "Host", sourceIdentifier: "cosmos",
+            sourceName: "Cosmos", scrollStyle: .podcast, showsMetadataFallback: false))
+        assert(view.layer?.sublayers?.isEmpty ?? true)
+        assert(view.toolTip == nil)
+        view.setFrameSize(NSSize(width: 160, height: 24))
+        assert(view.layer?.sublayers?.isEmpty ?? true)
+        view.show(podcast)
+        assert(textLayer().transform.m41 == 0)
         window.contentView = nil
         print("Sentence openings and in-progress positions survive width and speed changes")
     }

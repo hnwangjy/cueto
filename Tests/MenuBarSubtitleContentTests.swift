@@ -11,6 +11,7 @@ struct MenuBarSubtitleContentTests {
         let waiting = content(nil)
         assert(waiting.text == "Song · Artist" && waiting.isMetadata)
         assert(content(" \n ") == waiting)
+        assert(content("First\r\n  second\u{2028}third").text == "First second third")
         assert(content(nil, "Song", nil).text == "Song")
         assert(content(nil, nil, " Artist ").text == "Artist")
         assert(content(nil, "Same", " Same ").text == "Same")
@@ -21,6 +22,14 @@ struct MenuBarSubtitleContentTests {
             sourceIdentifier: "cosmos", sourceName: "Cosmos")
         assert(otherSource != line)
         let now = Date(timeIntervalSince1970: 1000)
+        let emptyPodcast = MenuBarSubtitleContent.make(lyric: " \n ", title: "Episode\nTitle", artist: "Host",
+            sourceIdentifier: "cosmos", sourceName: "Cosmos", scrollStyle: .podcast, showsMetadataFallback: false)
+        assert(emptyPodcast.text.isEmpty && !emptyPodcast.isMetadata)
+        var podcastContinuity = MenuBarSubtitleContinuity()
+        let episode: [String?] = ["cosmos", "Episode", "Host"]
+        assert(podcastContinuity.resolve(otherSource, trackIdentity: episode, at: now) == otherSource)
+        assert(podcastContinuity.resolve(emptyPodcast, trackIdentity: episode, at: now) == emptyPodcast)
+        assert(podcastContinuity.refreshAt == nil)
         var continuity = MenuBarSubtitleContinuity()
         let track: [String?] = ["music", "Song", "Artist"]
         assert(continuity.resolve(waiting, trackIdentity: track, at: now) == waiting)

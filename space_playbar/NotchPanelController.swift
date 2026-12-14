@@ -322,8 +322,8 @@ private struct NotchPlaybackView: View {
                             .symbolRenderingMode(.monochrome)
                     }
                         .help(playback.backwardControlLabel)
-                    Button(action: playback.playPause) { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill") }
-                        .help(playback.isPlaying ? String(localized: "暂停") : String(localized: "播放"))
+                    Button(action: playback.playPause) { Image(systemName: playback.transportIsPlaying ? "pause.fill" : "play.fill") }
+                        .help(playback.transportIsPlaying ? String(localized: "暂停") : String(localized: "播放"))
                     Button(action: playback.goForward) {
                         Image(systemName: playback.forwardControlSymbol)
                             .symbolVariant(.fill)

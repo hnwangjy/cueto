@@ -14,7 +14,14 @@ final class PlaybackController: ObservableObject {
     }
 
     @Published private(set) var applicationName = String(localized: "未在播放")
-    @Published private(set) var bundleIdentifier: String?
+    @Published private(set) var bundleIdentifier: String? {
+        didSet {
+            if oldValue == "app.podcast.cosmos", bundleIdentifier != oldValue, cosmosPlaybackRequest != nil {
+                logCosmosPlaybackFailure()
+                finishCosmosPlaybackRequest()
+            }
+        }
+    }
     @Published private(set) var title: String?
     @Published private(set) var artist: String?
     @Published private(set) var isPlaying = false
@@ -89,6 +96,7 @@ final class PlaybackController: ObservableObject {
     private var referenceDate = Date()
     private var playbackRate = 0.0
     private let transportLogger = Logger(subsystem: "com.wangjiayuan.cueto", category: "PlaybackTransport")
+    private let cosmosSessionQueue = DispatchQueue(label: "com.wangjiayuan.cueto.cosmos-session", qos: .userInitiated)
     private let musicQueue = DispatchQueue(label: "com.wangjiayuan.cueto.music-transport", qos: .userInitiated)
     private let musicMetadataQueue = DispatchQueue(label: "com.wangjiayuan.cueto.music-metadata", qos: .utility)
     private var needsMusicMetadata = false
@@ -105,7 +113,11 @@ final class PlaybackController: ObservableObject {
     private var pendingStateDeadline = Date.distantPast
     private var pendingStateToken = UUID()
     private var cosmosPlaybackRequest: UUID?
+    private var cosmosCommandSent = false
     @Published private(set) var cosmosPendingPlayback: Bool?
+    var transportIsPlaying: Bool {
+        (bundleIdentifier == "app.podcast.cosmos" ? cosmosPendingPlayback : nil) ?? isPlaying
+    }
 
     var transportMode: TransportMode {
         guard let bundleIdentifier = bundleIdentifier?.lowercased() else {
@@ -226,19 +238,15 @@ final class PlaybackController: ObservableObject {
         pendingStateToken = UUID()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard self?.cosmosPlaybackRequest == request else { return }
-            self?.finishCosmosPlaybackRequest()
-        }
-        media.getTrackInfo { [weak self] info in
             guard let self, self.cosmosPlaybackRequest == request else { return }
-            guard self.bundleIdentifier == "app.podcast.cosmos",
-                  let payload = info?.payload, payload.bundleIdentifier == "app.podcast.cosmos" else {
-                self.finishCosmosPlaybackRequest()
-                return
-            }
-            let playing = payload.isPlaying ?? ((payload.playbackRate ?? 0) > 0)
+            self.logCosmosPlaybackFailure()
+            self.finishCosmosPlaybackRequest()
+        }
+        readCosmosSession(request: request) { [weak self] info, payload, playing in
+            guard let self, self.cosmosPlaybackRequest == request else { return }
             self.receive(info)
-            guard playing != targetState, self.bundleIdentifier == "app.podcast.cosmos" else {
+            guard self.cosmosPlaybackRequest == request else { return }
+            guard self.bundleIdentifier == "app.podcast.cosmos", playing != targetState else {
                 self.finishCosmosPlaybackRequest()
                 return
             }
@@ -251,34 +259,99 @@ final class PlaybackController: ObservableObject {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
                     guard let self, self.cosmosPlaybackRequest == request else { return }
                     // Re-read the session after the seek instead of relying on its prior state.
-                    self.media.getTrackInfo { [weak self] prepared in
+                    self.readCosmosSession(request: request) { [weak self] prepared, current, playing in
                         guard let self, self.cosmosPlaybackRequest == request else { return }
-                        guard self.bundleIdentifier == "app.podcast.cosmos",
-                              let current = prepared?.payload,
-                              current.bundleIdentifier == "app.podcast.cosmos",
-                              current.PID == payload.PID, current.uniqueIdentifier == payload.uniqueIdentifier,
+                        guard current.PID == payload.PID, current.uniqueIdentifier == payload.uniqueIdentifier,
                               self.seekToken == seekToken else {
+                            self.logCosmosPlaybackFailure()
                             self.finishCosmosPlaybackRequest()
                             return
                         }
                         self.receive(prepared)
                         guard self.cosmosPlaybackRequest == request,
                               self.bundleIdentifier == "app.podcast.cosmos" else { return }
-                        self.sendCosmosPlaybackCommand(playing: true, request: request)
+                        guard !playing else {
+                            self.finishCosmosPlaybackRequest()
+                            return
+                        }
+                        self.sendCosmosPlaybackCommand(playing: true, request: request, session: current)
                     }
                 }
             } else {
-                self.sendCosmosPlaybackCommand(playing: targetState, request: request)
+                self.sendCosmosPlaybackCommand(playing: targetState, request: request, session: payload)
             }
         }
     }
 
     private func finishCosmosPlaybackRequest() {
         cosmosPlaybackRequest = nil
+        cosmosCommandSent = false
         cosmosPendingPlayback = nil
     }
 
-    private func sendCosmosPlaybackCommand(playing: Bool, request: UUID) {
+    private func logCosmosPlaybackFailure() {
+        if cosmosCommandSent {
+            transportLogger.notice("Cosmos command sent, but playback state could not be confirmed")
+        } else {
+            transportLogger.notice("Cosmos command not sent: media session could not be verified")
+        }
+    }
+
+    private func readCosmosSession(request: UUID, retry: Bool = true,
+                                   onVerified: @escaping (TrackInfo, TrackInfo.Payload, Bool) -> Void) {
+        cosmosSessionQueue.async { [weak self] in
+            let info = Self.readCompleteMediaSnapshot()
+            DispatchQueue.main.async {
+                guard let self, self.cosmosPlaybackRequest == request else { return }
+                if self.bundleIdentifier == "app.podcast.cosmos",
+                   let payload = info?.payload, let info, payload.bundleIdentifier == "app.podcast.cosmos",
+                   let playing = payload.isPlaying ?? payload.playbackRate.map({ $0 > 0 }) {
+                    onVerified(info, payload, playing)
+                } else if retry, self.bundleIdentifier == "app.podcast.cosmos" {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                        guard let self, self.cosmosPlaybackRequest == request else { return }
+                        self.readCosmosSession(request: request, retry: false, onVerified: onVerified)
+                    }
+                } else {
+                    self.logCosmosPlaybackFailure()
+                    self.finishCosmosPlaybackRequest()
+                }
+            }
+        }
+    }
+
+    nonisolated private static func readCompleteMediaSnapshot() -> TrackInfo? {
+        guard let resources = Bundle.main.resourceURL,
+              let library = Bundle(for: MediaController.self).executableURL else { return nil }
+        let script = resources.appendingPathComponent("MediaRemoteAdapter_MediaRemoteAdapter.bundle/Contents/Resources/run.pl")
+        let output = Pipe()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+        process.arguments = [script.path, library.path, "get"]
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+
+        let timeout = DispatchWorkItem {
+            if process.isRunning { process.terminate() }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.8, execute: timeout)
+        defer { timeout.cancel() }
+        // A snapshot can include large artwork. Drain stdout before relying on
+        // process termination, which can arrive before the last read callback.
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode(TrackInfo.self, from: data)
+    }
+
+    private func sendCosmosPlaybackCommand(playing: Bool, request: UUID, session: TrackInfo.Payload,
+                                           canRetryPause: Bool = true) {
+        cosmosCommandSent = true
         if playing {
             // Cosmos can ignore explicit Play while paused. Its toggle handles resume.
             media.togglePlayPause()
@@ -287,12 +360,20 @@ final class PlaybackController: ObservableObject {
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
             guard let self, self.cosmosPlaybackRequest == request else { return }
-            self.media.getTrackInfo { [weak self] confirmed in
+            self.readCosmosSession(request: request) { [weak self] confirmed, current, actual in
                 guard let self, self.cosmosPlaybackRequest == request else { return }
-                self.finishCosmosPlaybackRequest()
-                guard self.bundleIdentifier == "app.podcast.cosmos",
-                      confirmed?.payload.bundleIdentifier == "app.podcast.cosmos" else { return }
                 self.receive(confirmed)
+                guard self.cosmosPlaybackRequest == request else { return }
+                if !playing, actual, canRetryPause, self.bundleIdentifier == "app.podcast.cosmos",
+                   let pid = session.PID, current.PID == pid, session.title != nil,
+                   current.uniqueIdentifier == session.uniqueIdentifier {
+                    // Pause is idempotent. Never repeat Toggle on an unconfirmed resume.
+                    self.transportLogger.info("Cosmos still playing; retrying pause once")
+                    self.sendCosmosPlaybackCommand(playing: false, request: request, session: session, canRetryPause: false)
+                } else {
+                    if actual != playing { self.logCosmosPlaybackFailure() }
+                    self.finishCosmosPlaybackRequest()
+                }
             }
         }
     }
@@ -520,7 +601,8 @@ final class PlaybackController: ObservableObject {
 
         let systemReportedPlaying = payload.isPlaying ?? ((payload.playbackRate ?? 0) > 0)
         if let target = cosmosPendingPlayback,
-           payload.bundleIdentifier != "app.podcast.cosmos" || systemReportedPlaying == target {
+           payload.bundleIdentifier == "app.podcast.cosmos",
+           (payload.isPlaying ?? payload.playbackRate.map { $0 > 0 }) == target {
             finishCosmosPlaybackRequest()
         }
         let reportedPlaying = payload.bundleIdentifier == "com.apple.Music" && hasRecentMusicState

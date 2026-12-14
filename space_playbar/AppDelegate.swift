@@ -186,9 +186,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let title = source == "app.podcast.cosmos" ? playback.title : nil
             let artist = source == "app.podcast.cosmos" ? playback.artist : nil
             content = .make(lyric: subtitles.currentText,
-                title: title, artist: artist,
+                title: nil, artist: nil,
                 sourceIdentifier: "app.podcast.cosmos", sourceName: String(localized: "小宇宙"),
-                scrollStyle: .podcast, scrollSpeed: subtitles.cosmosScrollSpeed)
+                scrollStyle: .podcast, scrollSpeed: subtitles.cosmosScrollSpeed, showsMetadataFallback: false)
             identity = ["app.podcast.cosmos", title, artist]
         } else {
             content = nil
