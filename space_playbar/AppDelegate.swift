@@ -98,7 +98,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         self.statusControlView = controlView
         self.statusControlWidth = item.length
         self.statusItem = item
-        Publishers.Merge3(subtitles.objectWillChange, appleLyrics.objectWillChange, playback.objectWillChange)
+        Publishers.Merge4(subtitles.objectWillChange, appleLyrics.objectWillChange, playback.objectWillChange,
+                          subtitles.liveSpeech.objectWillChange)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.refreshSubtitleItem() }
             .store(in: &subtitleObservations)
@@ -170,10 +171,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func refreshSubtitleItem() {
         let source = playback.bundleIdentifier
         let showsApple = appleLyrics.isEnabled && (appleLyrics.isPlaying || source == "com.apple.Music")
-        let showsCosmos = subtitles.isEnabled && (subtitles.currentText != nil || source == "app.podcast.cosmos")
+        let speechSource: LiveSpeechCaptions.Source?
+        if subtitles.liveSpeech.isEnabled, let source, playback.isPlaying,
+           !(source == "com.apple.Music" && showsApple && appleLyrics.hasTimedLyrics),
+           let app = NSRunningApplication.runningApplications(withBundleIdentifier: source).first {
+            speechSource = .init(processID: app.processIdentifier, identity: playback.progressIdentity,
+                                 context: [playback.title, playback.artist].compactMap { $0 },
+                                 episode: source == "app.podcast.cosmos" ? playback.artist.flatMap { show in
+                                     playback.title.map { PodcastNotes.Episode(show: show, title: $0) }
+                                 } : nil)
+        } else {
+            speechSource = nil
+        }
+        subtitles.liveSpeech.update(source: speechSource)
         let content: MenuBarSubtitleContent?
         let identity: [String?]
-        if showsApple {
+        let selection = CaptionSelection.choose(source: source,
+            native: subtitles.isEnabled ? subtitles.currentText : nil,
+            generated: speechSource == nil ? nil : subtitles.liveSpeech.text)
+        if case .cosmos(let text) = selection {
+            let title = source == "app.podcast.cosmos" ? playback.title : nil
+            let artist = source == "app.podcast.cosmos" ? playback.artist : nil
+            content = .make(lyric: text,
+                title: nil, artist: nil,
+                sourceIdentifier: "app.podcast.cosmos", sourceName: String(localized: "小宇宙"),
+                scrollStyle: .podcast, scrollSpeed: subtitles.cosmosScrollSpeed, showsMetadataFallback: false)
+            identity = ["app.podcast.cosmos", title, artist]
+        } else if case .speech(let generated) = selection {
+            var caption = MenuBarSubtitleContent.make(lyric: generated, title: nil, artist: nil,
+                sourceIdentifier: source ?? "", sourceName: playback.applicationName,
+                scrollStyle: .podcast, scrollSpeed: subtitles.cosmosScrollSpeed, showsMetadataFallback: false)
+            caption.speechLineID = subtitles.liveSpeech.lineID
+            content = caption
+            identity = [source, playback.title, playback.artist]
+        } else if showsApple {
             let title = appleLyrics.currentTrackTitle ?? (source == "com.apple.Music" ? playback.title : nil)
             let artist = appleLyrics.currentTrackArtist ?? (source == "com.apple.Music" ? playback.artist : nil)
             content = .make(lyric: appleLyrics.currentText,
@@ -182,14 +213,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 scrollTimeBudget: appleLyrics.currentLyricRemainingTime, scrollSpeed: subtitles.musicScrollSpeed,
                 isInterlude: appleLyrics.isInterlude)
             identity = ["com.apple.Music", title, artist]
-        } else if showsCosmos {
-            let title = source == "app.podcast.cosmos" ? playback.title : nil
-            let artist = source == "app.podcast.cosmos" ? playback.artist : nil
-            content = .make(lyric: subtitles.currentText,
-                title: nil, artist: nil,
-                sourceIdentifier: "app.podcast.cosmos", sourceName: String(localized: "小宇宙"),
-                scrollStyle: .podcast, scrollSpeed: subtitles.cosmosScrollSpeed, showsMetadataFallback: false)
-            identity = ["app.podcast.cosmos", title, artist]
         } else {
             content = nil
             identity = []
@@ -213,7 +236,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             subtitleFallbackTask = nil
             scheduledSubtitleRefresh = nil
         }
-        updateSubtitleItem(resolved, width: (showsApple ? subtitles.musicWidth : subtitles.cosmosWidth).points)
+        let visible = resolved?.forDisplay(isPlaying: playback.isPlaying)
+        let width = (showsApple && selection == nil ? subtitles.musicWidth : subtitles.cosmosWidth).points
+        updateSubtitleItem(visible, width: visible == nil ? 0 : width)
     }
 
     private func updateSubtitleItem(_ content: MenuBarSubtitleContent?, width: CGFloat) {

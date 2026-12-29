@@ -355,6 +355,7 @@ final class StatusBarControlView: NSView, NSPopoverDelegate {
                     playback: playback,
                     subtitles: subtitles,
                     appleLyrics: appleLyrics,
+                    liveSpeech: subtitles.liveSpeech,
                     onOpenCueto: openAction,
                     onQuit: quitAction
                 )

@@ -32,13 +32,20 @@ nonisolated struct SubtitleScrollPlan {
     var total: TimeInterval { hold + duration }
 
     init(travel: Double, offset: Double, availableTime: TimeInterval?,
-         style: SubtitleScrollStyle = .music, speed: SubtitleScrollSpeed = .normal) {
+         style: SubtitleScrollStyle = .music, speed: SubtitleScrollSpeed = .normal,
+         initialHold: TimeInterval = 0.8, followsSpeech: Bool = false) {
         end = travel.isFinite ? max(0, travel) : 0
         start = offset.isFinite ? min(end, max(0, offset)) : 0
         let remaining = end - start
-        hold = remaining > 0 && start == 0 ? 0.8 : 0
+        hold = remaining > 0 && start == 0 ? max(0, initialHold) : 0
         let pointsPerSecond = (style == .podcast ? 72.0 : 48.0) * speed.multiplier
         let normal = remaining / pointsPerSecond
+        if followsSpeech {
+            // Keep the newest words in reach while limiting the speed of a large update.
+            let catchUp = max(0.16, remaining / max(160, 160 * speed.multiplier))
+            duration = min(normal, catchUp)
+            return
+        }
         let timed: TimeInterval
         if let availableTime, availableTime.isFinite {
             // Use reliable cue timing without forcing either frantic movement

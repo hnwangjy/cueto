@@ -27,6 +27,7 @@ enum SubtitleWidth: String, CaseIterable {
 /// Never navigates, clicks, captures audio, or reads another application's UI.
 @MainActor
 final class CosmosSubtitleMonitor: ObservableObject {
+    let liveSpeech = LiveSpeechCaptions()
     @Published var musicWidth: SubtitleWidth {
         didSet { UserDefaults.standard.set(musicWidth.rawValue, forKey: "musicLyricWidth") }
     }
@@ -154,8 +155,18 @@ final class CosmosSubtitleMonitor: ObservableObject {
         }
         let value = lines[lines.count / 2]
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return validatedCaption(value)
+    }
+
+    nonisolated private static func validatedCaption(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.count <= 500 else { return nil }
-        return value
+        switch value {
+        case "关闭视频", "打开视频", "开启视频", "显示视频", "隐藏视频", "Close Video", "Show Video", "Hide Video":
+            return nil
+        default:
+            return value
+        }
     }
 
     nonisolated private static func frame(_ element: AXUIElement) -> CGRect? {
@@ -234,7 +245,8 @@ final class CosmosSubtitleMonitor: ObservableObject {
                         // first accessibility child (which can be the outgoing row).
                         if let viewport = frame(item),
                            let central = lines.compactMap({ line -> (String, CGFloat)? in
-                               guard let bounds = frame(line), bounds.intersects(viewport), let value = text(line) else { return nil }
+                               guard let bounds = frame(line), bounds.intersects(viewport),
+                                     let value = text(line).flatMap(validatedCaption) else { return nil }
                                return (value, abs(bounds.midY - viewport.midY))
                            }).min(by: { $0.1 < $1.1 }) {
                             candidates.append(central.0)

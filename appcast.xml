@@ -3,6 +3,27 @@
     <channel>
         <title>Cueto</title>
         <item>
+            <title>1.6.0</title>
+            <pubDate>Tue, 29 Dec 2026 23:37:30 +0800</pubDate>
+            <link>https://github.com/hnwangjy/cueto</link>
+            <sparkle:version>30</sparkle:version>
+            <sparkle:shortVersionString>1.6.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.7</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[# Cueto 1.6.0
+
+- 在“通用”中开启本机实时字幕，即可在菜单栏、播放面板和灵动岛查看当前播放内容的语音转写。
+- 识别语言可选“自动”，也可手动指定。自动模式从已安装的语言模型中选择。
+- 同时开启两种字幕时，优先显示小宇宙原生字幕，读取不到时显示本机实时字幕。
+- 暂停播放且没有字幕时，菜单栏自动收起空白区域。
+
+- Turn on on-device live captions in General to follow speech in the menu bar, playback panel, and Dynamic Island.
+- Choose a language manually or select Automatic to detect the language using installed models.
+- When both caption options are on, Cueto shows Xiaoyuzhou’s own captions when available and falls back to on-device transcription.
+- The menu bar collapses the empty caption area when playback is paused.
+]]></description>
+            <enclosure url="https://github.com/hnwangjy/cueto/releases/download/v1.6.0/Cueto-1.6.0.dmg" type="application/octet-stream" sparkle:edSignature="mPnBt3BDpBWl6K3bxLCezmAo+saZQ6oeWqOUT/2zsgmykoeN2B+5VG7AHeImpSl22CLIY9RiKATEprFD/xwYBQ==" length="5634234"/>
+        </item>
+        <item>
             <title>1.5.1</title>
             <pubDate>Mon, 14 Dec 2026 11:00:10 +0800</pubDate>
             <link>https://github.com/hnwangjy/cueto</link>

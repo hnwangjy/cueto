@@ -48,6 +48,7 @@ struct NowPlayingPopover: View {
     @ObservedObject var playback: PlaybackController
     @ObservedObject var subtitles: CosmosSubtitleMonitor
     @ObservedObject var appleLyrics: AppleMusicLyricsMonitor
+    @ObservedObject var liveSpeech: LiveSpeechCaptions
     var animatesTrackChanges = false
     let onOpenCueto: () -> Void
     let onQuit: () -> Void
@@ -75,7 +76,10 @@ struct NowPlayingPopover: View {
     }
 
     var body: some View {
-        let lyricsContent = showsAppleLyrics ? appleLyricsContent : nil
+        let selection = CaptionSelection.choose(source: playback.bundleIdentifier,
+            native: subtitles.isEnabled ? subtitles.currentText : nil,
+            generated: liveSpeech.text(for: playback.progressIdentity))
+        let lyricsContent = showsAppleLyrics && selection == nil ? appleLyricsContent : nil
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .center, spacing: 14) {
                 if animatesTrackChanges {
@@ -134,11 +138,12 @@ struct NowPlayingPopover: View {
             if let lyricsContent {
                 AppleMusicLyricsPanel(lyrics: appleLyrics, content: lyricsContent,
                                       isInNotch: animatesTrackChanges)
-            } else if let text = subtitles.currentText {
+            } else if let selection {
                 VStack(alignment: .leading, spacing: 6) {
-                    Label(String(localized: "小宇宙字幕"), systemImage: "captions.bubble")
+                    Label(selection.isNative ? String(localized: "小宇宙字幕") : String(localized: "本机实时字幕"),
+                          systemImage: "captions.bubble")
                         .font(.caption).foregroundStyle(.secondary)
-                    Text(text)
+                    Text(selection.text)
                         .font(.system(size: 13))
                         .foregroundStyle(.primary)
                         .lineLimit(2, reservesSpace: true)

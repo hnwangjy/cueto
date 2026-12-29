@@ -4,6 +4,8 @@
 <dict>
     <key>NSAppleEventsUsageDescription</key>
     <string>Cueto 控制音乐的播放、暂停和切歌，并读取当前歌曲与进度以同步显示歌词。</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Cueto 采集当前播放应用的音频，在本机生成实时字幕。</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>

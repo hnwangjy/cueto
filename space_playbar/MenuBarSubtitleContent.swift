@@ -7,11 +7,20 @@ nonisolated struct MenuBarSubtitleContent: Equatable {
     var scrollTimeBudget: TimeInterval? = nil
     var scrollStyle: SubtitleScrollStyle = .music
     var scrollSpeed: SubtitleScrollSpeed = .normal
+    var speechLineID: UUID?
+
+    /// Preserve the viewport through brief playback gaps, but release it on pause.
+    func forDisplay(isPlaying: Bool) -> Self? {
+        if isPlaying { return self }
+        return text.unicodeScalars.contains {
+            !$0.properties.isWhitespace && !$0.properties.isDefaultIgnorableCodePoint
+        } ? self : nil
+    }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         // The remaining cue time changes during playback. It must not trigger
         // a new transition or restart scrolling on each player sample.
-        lhs.text == rhs.text && lhs.sourceIdentifier == rhs.sourceIdentifier &&
+        lhs.text == rhs.text && lhs.sourceIdentifier == rhs.sourceIdentifier && lhs.speechLineID == rhs.speechLineID &&
             lhs.isMetadata == rhs.isMetadata && lhs.scrollStyle == rhs.scrollStyle && lhs.scrollSpeed == rhs.scrollSpeed
     }
 

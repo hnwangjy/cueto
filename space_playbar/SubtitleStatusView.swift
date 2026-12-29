@@ -12,6 +12,7 @@ final class SubtitleStatusView: NSButton {
     private var scrollBeganAt: CFTimeInterval?
     private var frozenReadingOffset: CGFloat = 0
     private var contentReceivedAt: CFTimeInterval = 0
+    private var speechOverflowBeganAt: CFTimeInterval?
     private var scrollTimer: Timer?
     private static let textFont = NSFont.systemFont(ofSize: 13, weight: .bold)
     private static let horizontalInset: CGFloat = 4
@@ -30,7 +31,32 @@ final class SubtitleStatusView: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func draw(_ dirtyRect: NSRect) {}
+    // The secondary display's menu bar can keep a stale snapshot of sublayers.
+    // Draw live speech into the status item's backing store on each update.
+    override func draw(_ dirtyRect: NSRect) {
+        guard let frame = speechTextFrame, let string = primaryText?.string as? NSAttributedString,
+              let context = NSGraphicsContext.current?.cgContext else { return }
+        let viewport = bounds.insetBy(dx: Self.horizontalInset, dy: 0)
+        NSGraphicsContext.saveGraphicsState()
+        viewport.clip()
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        string.draw(at: NSPoint(x: viewport.minX + frame.minX, y: frame.minY))
+        if let plan = scrollPlan {
+            let colors = readingEdgeColors(offset: Double(-frame.minX), end: plan.end)
+            let edge = min(0.08, 8 / viewport.width)
+            if let mask = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: [0, edge, 1 - edge, 1]) {
+                context.setBlendMode(.destinationIn)
+                context.drawLinearGradient(mask, start: viewport.origin,
+                                           end: CGPoint(x: viewport.maxX, y: viewport.minY), options: [])
+            }
+        }
+        context.endTransparencyLayer()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    var speechTextFrame: CGRect? {
+        content?.speechLineID == nil ? nil : primaryText?.frame
+    }
 
     // The shared native status button dispatches pointer clicks for both regions.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -50,10 +76,13 @@ final class SubtitleStatusView: NSButton {
         let sameLine = content.map {
             $0.text == next.text && $0.sourceIdentifier == next.sourceIdentifier && $0.isMetadata == next.isMetadata
         } ?? false
-        let preservesPosition = sameLine || extendsCurrentLine
+        let preservesPosition = next.speechLineID.map { $0 == content?.speechLineID } ?? (sameLine || extendsCurrentLine)
         let offset = preservesPosition ? readingOffset : 0
         content = next
-        if !preservesPosition { contentReceivedAt = CACurrentMediaTime() }
+        if !preservesPosition {
+            contentReceivedAt = CACurrentMediaTime()
+            speechOverflowBeganAt = nil
+        }
         toolTip = next.text.isEmpty ? nil : next.text
         setAccessibilityValue(next.text)
         render(transition: !preservesPosition, offset: offset)
@@ -95,6 +124,7 @@ final class SubtitleStatusView: NSButton {
         textContainer?.removeFromSuperlayer()
         textContainer = nil
         primaryText = nil
+        needsDisplay = true
         guard !content.text.isEmpty else {
             CATransaction.commit()
             return
@@ -115,7 +145,8 @@ final class SubtitleStatusView: NSButton {
         ])
         let height = ceil(Self.textFont.ascender - Self.textFont.descender + 2)
         let y = (((container.bounds.height - height) / 2 + 1) * text.contentsScale).rounded() / text.contentsScale
-        text.frame = CGRect(x: overflow ? 0 : floor((viewport - width) / 2), y: y,
+        // Growing speech captions need a fixed starting point while words arrive.
+        text.frame = CGRect(x: overflow || content.speechLineID != nil ? 0 : floor((viewport - width) / 2), y: y,
                             width: scrolls ? width : min(width, viewport), height: height)
         text.truncationMode = scrolls ? .none : .end
         container.addSublayer(text)
@@ -123,27 +154,38 @@ final class SubtitleStatusView: NSButton {
         if scrolls {
             let now = CACurrentMediaTime()
             let budget = content.scrollTimeBudget.map { max(0, $0 - (now - contentReceivedAt)) }
+            var hold = 0.8
+            if content.speechLineID != nil {
+                let began = speechOverflowBeganAt ?? now
+                speechOverflowBeganAt = began
+                hold = max(0, 0.1 - (now - began))
+            }
             let plan = SubtitleScrollPlan(travel: Double(width - viewport), offset: Double(offset), availableTime: budget,
-                                          style: content.scrollStyle, speed: content.scrollSpeed)
+                                          style: content.scrollStyle, speed: content.scrollSpeed, initialHold: hold,
+                                          followsSpeech: content.speechLineID != nil)
             scrollPlan = plan
             scrollBeganAt = window == nil ? nil : now
             frozenReadingOffset = CGFloat(plan.start)
             // The model always contains the visible position. Never pre-set it
             // to the final offset and rely on a presentation animation to hide it.
             text.transform = CATransform3DMakeTranslation(-CGFloat(plan.start), 0, 0)
-            let mask = CAGradientLayer()
-            mask.frame = container.bounds
-            mask.startPoint = CGPoint(x: 0, y: 0.5)
-            mask.endPoint = CGPoint(x: 1, y: 0.5)
-            let edge = min(0.08, 8 / max(viewport, 1))
-            mask.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
-            mask.colors = readingEdgeColors(offset: plan.start, end: plan.end)
-            container.mask = mask
+            if content.speechLineID == nil {
+                let mask = CAGradientLayer()
+                mask.frame = container.bounds
+                mask.startPoint = CGPoint(x: 0, y: 0.5)
+                mask.endPoint = CGPoint(x: 1, y: 0.5)
+                let edge = min(0.08, 8 / max(viewport, 1))
+                mask.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
+                mask.colors = readingEdgeColors(offset: plan.start, end: plan.end)
+                container.mask = mask
+            }
         }
 
         // Replace the old text immediately, then fade in the new one. Keeping
         // two differently sized lines on screen creates overlap and false motion.
-        layer.addSublayer(container)
+        if content.speechLineID == nil {
+            layer.addSublayer(container)
+        }
         textContainer = container
         primaryText = text
         CATransaction.commit()
@@ -158,6 +200,7 @@ final class SubtitleStatusView: NSButton {
                     CATransaction.begin()
                     CATransaction.setDisableActions(true)
                     self.primaryText?.transform = CATransform3DMakeTranslation(-offset, 0, 0)
+                    if self.content?.speechLineID != nil { self.needsDisplay = true }
                     (self.textContainer?.mask as? CAGradientLayer)?.colors = self.readingEdgeColors(offset: Double(offset), end: plan.end)
                     CATransaction.commit()
                     if Double(offset) >= plan.end {
@@ -172,7 +215,7 @@ final class SubtitleStatusView: NSButton {
             scrollTimer = timer
             RunLoop.main.add(timer, forMode: .common)
         }
-        if transition {
+        if transition && content.speechLineID == nil {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0.55
             fade.toValue = 1

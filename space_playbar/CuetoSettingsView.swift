@@ -4,6 +4,7 @@ import Combine
 import ServiceManagement
 import Sparkle
 import SwiftUI
+import Speech
 import UniformTypeIdentifiers
 
 @MainActor
@@ -266,6 +267,8 @@ struct CuetoSettingsView: View {
                 }
             }
             .modifier(SettingsCardMaterial())
+            LiveSpeechSettings(captions: subtitles.liveSpeech)
+                .modifier(SettingsCardMaterial())
             if model.requiresLoginItemApproval {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
@@ -559,6 +562,129 @@ struct CuetoSettingsView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 17)
+    }
+}
+
+private struct LiveSpeechSettings: View {
+    @ObservedObject var captions: LiveSpeechCaptions
+    @State private var showsLanguageModels = false
+    @State private var podcastPage = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(String(localized: "本机实时字幕"))
+                Spacer()
+                Toggle(String(localized: "本机实时字幕"), isOn: $captions.isEnabled)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+            }
+            if captions.isEnabled {
+                Picker(String(localized: "识别语言"), selection: $captions.language) {
+                    Text(String(localized: "自动")).tag(SpeechLanguageDetector.automatic)
+                    ForEach(LiveSpeechCaptions.languages, id: \.self) { identifier in
+                        Text(Locale.current.localizedString(forIdentifier: identifier) ?? identifier)
+                            .tag(identifier)
+                    }
+                }
+                Toggle(String(localized: "在线补充小宇宙词汇"), isOn: $captions.onlineNotes)
+                    .toggleStyle(.switch)
+                    .help(String(localized: "按播客名查询 Apple 播客目录。绑定主页后只访问小宇宙。"))
+                if captions.onlineNotes, let episode = captions.currentEpisode {
+                    HStack {
+                        Text(episode.show).lineLimit(1)
+                        TextField(String(localized: "小宇宙播客主页链接（可选）"), text: $podcastPage)
+                            .onAppear { podcastPage = captions.boundPage }
+                            .onChange(of: captions.boundPage) { _, page in podcastPage = page }
+                            .onChange(of: episode.show) { _, _ in podcastPage = captions.boundPage }
+                        Button(String(localized: "保存")) {
+                            captions.bindPage(podcastPage)
+                            podcastPage = captions.boundPage
+                        }
+                        .disabled(podcastPage == captions.boundPage ||
+                                  (!podcastPage.isEmpty && PodcastNotes.pageID(podcastPage) == nil))
+                    }
+                }
+                HStack {
+                    Text(captions.status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if captions.canRetry {
+                        Button(String(localized: "重试"), action: captions.restart)
+                    }
+                }
+            }
+            Divider()
+            DisclosureGroup(String(localized: "管理语言模型"), isExpanded: $showsLanguageModels) {
+                VStack(alignment: .leading, spacing: 8) {
+                    if captions.languageModels.isEmpty {
+                        ProgressView().controlSize(.small)
+                    }
+                    ForEach(captions.languageModels) { model in
+                        languageModelRow(model)
+                    }
+                    Text(captions.modelMessage ?? String(localized: "移除后，macOS 会在适当时机清理不再使用的模型。"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.top, 8)
+            }
+            .task(id: showsLanguageModels) {
+                guard showsLanguageModels else { return }
+                while !Task.isCancelled {
+                    await captions.refreshLanguageModels()
+                    do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    private func languageModelRow(_ model: LiveSpeechCaptions.LanguageModel) -> some View {
+        HStack {
+            Text(Locale.current.localizedString(forIdentifier: model.id) ?? model.id)
+            Spacer()
+            if model.isRemoving {
+                ProgressView().controlSize(.small)
+            } else {
+                switch model.state {
+                case .installed:
+                    Text(String(localized: "已安装"))
+                        .foregroundStyle(.secondary)
+                case .downloading:
+                    if let fraction = model.fractionCompleted {
+                        ProgressView(value: fraction)
+                            .frame(width: 75)
+                            .accessibilityLabel(String(localized: "下载进度"))
+                        Text(fraction, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(String(localized: "正在下载…"))
+                            .foregroundStyle(.secondary)
+                    }
+                case .supported:
+                    Button(String(localized: "下载")) {
+                        Task { await captions.downloadLanguage(model.id) }
+                    }
+                case .unsupported:
+                    Text(String(localized: "不可用")).foregroundStyle(.secondary)
+                @unknown default:
+                    Text(String(localized: "不可用")).foregroundStyle(.secondary)
+                }
+                if captions.canRemoveLanguage(model) {
+                    Button(String(localized: "移除")) {
+                        Task { await captions.removeLanguage(model) }
+                    }
+                }
+            }
+        }
+        .font(.callout)
+        .controlSize(.small)
+        .frame(minHeight: 22)
     }
 }
 

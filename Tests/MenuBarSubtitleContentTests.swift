@@ -8,6 +8,12 @@ struct MenuBarSubtitleContentTests {
         }
         let line = content("  Real lyric\n")
         assert(line.text == "Real lyric" && !line.isMetadata)
+        let empty = MenuBarSubtitleContent.make(lyric: nil, title: nil, artist: nil,
+            sourceIdentifier: "app.podcast.cosmos", sourceName: "Podcast", showsMetadataFallback: false)
+        assert(empty.forDisplay(isPlaying: false) == nil)
+        assert(empty.forDisplay(isPlaying: true) == empty)
+        assert(MenuBarSubtitleContent(text: "\u{200B}", sourceIdentifier: "test", isMetadata: false).forDisplay(isPlaying: false) == nil)
+        assert(line.forDisplay(isPlaying: false) == line)
         let waiting = content(nil)
         assert(waiting.text == "Song · Artist" && waiting.isMetadata)
         assert(content(" \n ") == waiting)

@@ -334,6 +334,7 @@ private struct NotchPlaybackView: View {
                 .font(.system(size: 19)).buttonStyle(.borderless).padding(.top, 16)
                 .modifier(NotchSectionMotion(expanded: expansion.expanded, distance: 21, exitDelay: 0.025))
                 NowPlayingPopover(playback: playback, subtitles: subtitles, appleLyrics: appleLyrics,
+                                  liveSpeech: subtitles.liveSpeech,
                                   animatesTrackChanges: true, onOpenCueto: onOpenSettings,
                                   onQuit: { NSApplication.shared.terminate(nil) })
                     .modifier(NotchSectionMotion(expanded: expansion.expanded, distance: 30, exitDelay: 0))
